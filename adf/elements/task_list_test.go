@@ -535,5 +535,134 @@ func TestTaskListConverter_ToMarkdown_TrailingNewline(t *testing.T) {
 
 }
 
+func TestTaskListConverter_ToMarkdown_InlineCardInTaskItem(t *testing.T) {
+	conv := NewTaskListRenderer()
+	ctx := adf.ConversionContext{Registry: newTestRegistry()}
+
+	tests := []struct {
+		name string
+		item adf.Node
+	}{
+		{
+			name: "direct inline children (Jira-typical)",
+			item: adf.Node{
+				Type:  "taskItem",
+				Attrs: map[string]any{"state": "TODO"},
+				Content: []adf.Node{
+					{Type: "text", Text: "siehe "},
+					{Type: "inlineCard", Attrs: map[string]any{
+						"url": "https://example.atlassian.net/browse/PROJ-123",
+					}},
+				},
+			},
+		},
+		{
+			name: "wrapped in paragraph",
+			item: adf.Node{
+				Type:  "taskItem",
+				Attrs: map[string]any{"state": "TODO"},
+				Content: []adf.Node{
+					{
+						Type: "paragraph",
+						Content: []adf.Node{
+							{Type: "text", Text: "siehe "},
+							{Type: "inlineCard", Attrs: map[string]any{
+								"url": "https://example.atlassian.net/browse/PROJ-123",
+							}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			node := adf.Node{
+				Type:    "taskList",
+				Attrs:   map[string]any{"localId": "test-id"},
+				Content: []adf.Node{tt.item},
+			}
+			result, err := conv.ToMarkdown(node, ctx)
+			require.NoError(t, err)
+			assert.Contains(t, result.Content, "PROJ-123",
+				"inlineCard URL must survive ADF→MD inside taskItem; got: %q", result.Content)
+			assert.Contains(t, result.Content, "- [ ] siehe ",
+				"text content before inlineCard must be preserved; got: %q", result.Content)
+		})
+	}
+}
+
+func TestTaskListConverter_FromMarkdown_InlineCardInTaskItem(t *testing.T) {
+	conv := NewTaskListRenderer()
+	ctx := adf.ConversionContext{Registry: newTestRegistry()}
+
+	const url = "https://example.atlassian.net/browse/PROJ-123"
+	lines := []string{"- [ ] siehe [" + url + "](" + url + ")"}
+
+	got, consumed, err := conv.FromMarkdown(lines, 0, ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, consumed)
+
+	require.Len(t, got.Content, 1)
+	taskItem := got.Content[0]
+	assert.Equal(t, adf.NodeType("taskItem"), taskItem.Type)
+
+	require.GreaterOrEqual(t, len(taskItem.Content), 2,
+		"taskItem must hold text + inlineCard, got %d children: %+v",
+		len(taskItem.Content), taskItem.Content)
+
+	var sawInlineCard bool
+	for _, child := range taskItem.Content {
+		if child.Type == "inlineCard" {
+			sawInlineCard = true
+			assert.Equal(t, url, child.Attrs["url"])
+		}
+	}
+	assert.True(t, sawInlineCard, "expected an inlineCard child in taskItem, got: %+v", taskItem.Content)
+}
+
+func TestTaskListConverter_RoundTrip_InlineCardInTaskItem(t *testing.T) {
+	conv := NewTaskListRenderer()
+	ctx := adf.ConversionContext{Registry: newTestRegistry()}
+
+	const url = "https://example.atlassian.net/browse/PROJ-123"
+	original := adf.Node{
+		Type:  "taskList",
+		Attrs: map[string]any{"localId": "rt-id"},
+		Content: []adf.Node{
+			{
+				Type:  "taskItem",
+				Attrs: map[string]any{"state": "TODO", "localId": "rt-id-item-0"},
+				Content: []adf.Node{
+					{Type: "text", Text: "siehe "},
+					{Type: "inlineCard", Attrs: map[string]any{"url": url}},
+				},
+			},
+		},
+	}
+
+	mdResult, err := conv.ToMarkdown(original, ctx)
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimRight(mdResult.Content, "\n"), "\n")
+	roundtrip, _, err := conv.FromMarkdown(lines, 0, ctx)
+	require.NoError(t, err)
+
+	require.Len(t, roundtrip.Content, 1)
+	taskItem := roundtrip.Content[0]
+	require.GreaterOrEqual(t, len(taskItem.Content), 2,
+		"roundtrip must preserve text + inlineCard structure, got: %+v", taskItem.Content)
+
+	var sawInlineCard bool
+	for _, child := range taskItem.Content {
+		if child.Type == "inlineCard" {
+			sawInlineCard = true
+			assert.Equal(t, url, child.Attrs["url"])
+		}
+	}
+	assert.True(t, sawInlineCard, "inlineCard lost in roundtrip; got: %+v", taskItem.Content)
+}
+
 // Suppress unused import warning
 var _ = strings.Split

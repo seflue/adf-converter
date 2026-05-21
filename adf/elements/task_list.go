@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/seflue/adf-converter/adf"
+	"github.com/seflue/adf-converter/adf/elements/internal/inline"
 	"github.com/seflue/adf-converter/adf/internal"
 	"github.com/seflue/adf-converter/adf/internal/convresult"
 )
@@ -35,7 +36,10 @@ func (tc *taskListRenderer) ToMarkdown(node adf.Node, context adf.ConversionCont
 			checkbox = "- [x]"
 		}
 
-		taskContent := tc.extractTaskContent(item)
+		taskContent, err := tc.extractTaskContent(item, context)
+		if err != nil {
+			return adf.RenderResult{}, fmt.Errorf("rendering taskItem content: %w", err)
+		}
 
 		builder.AppendLine(fmt.Sprintf("%s %s", checkbox, taskContent))
 		builder.IncrementConverted()
@@ -65,44 +69,24 @@ func (tc *taskListRenderer) getTaskState(item adf.Node) string {
 	return stateStr
 }
 
-func (tc *taskListRenderer) extractTaskContent(taskItem adf.Node) string {
-	var content strings.Builder
-
+// extractTaskContent renders the inline content of a taskItem to markdown.
+// taskItem children may be a wrapping paragraph or inline nodes directly;
+// both shapes are flattened into a single inline sequence.
+func (tc *taskListRenderer) extractTaskContent(taskItem adf.Node, context adf.ConversionContext) (string, error) {
+	var inlineNodes []adf.Node
 	for _, contentNode := range taskItem.Content {
-		switch contentNode.Type {
-		case "paragraph":
-			content.WriteString(tc.convertParagraphToMarkdown(contentNode))
-		case "text":
-			content.WriteString(contentNode.Text)
+		if contentNode.Type == "paragraph" {
+			inlineNodes = append(inlineNodes, contentNode.Content...)
+		} else {
+			inlineNodes = append(inlineNodes, contentNode)
 		}
 	}
 
-	return strings.TrimSpace(content.String())
-}
-
-func (tc *taskListRenderer) convertParagraphToMarkdown(paragraph adf.Node) string {
-	var result strings.Builder
-
-	for _, textNode := range paragraph.Content {
-		if textNode.Type == "text" {
-			text := textNode.Text
-
-			for _, mark := range textNode.Marks {
-				switch mark.Type {
-				case "strong":
-					text = "**" + text + "**"
-				case "em":
-					text = "*" + text + "*"
-				case "code":
-					text = "`" + text + "`"
-				}
-			}
-
-			result.WriteString(text)
-		}
+	rendered, err := inline.RenderInlineNodes(inlineNodes, context)
+	if err != nil {
+		return "", err
 	}
-
-	return result.String()
+	return strings.TrimSpace(rendered), nil
 }
 
 // FromMarkdown parses markdown task list content into ADF taskList node.
@@ -133,7 +117,10 @@ func (tc *taskListRenderer) FromMarkdown(lines []string, startIndex int, context
 		consumed := tc.countXMLTaskListLines(lines, startIndex)
 		contentLines, xmlAttrs := tc.extractFromXMLWrapper(lines[startIndex : startIndex+consumed])
 		attrs = xmlAttrs
-		taskItems := tc.parseTaskItems(contentLines, attrs)
+		taskItems, err := tc.parseTaskItems(contentLines, attrs, context)
+		if err != nil {
+			return emptyNode, 0, err
+		}
 		return adf.Node{Type: "taskList", Content: taskItems, Attrs: attrs}, consumed, nil
 	}
 
@@ -145,7 +132,10 @@ func (tc *taskListRenderer) FromMarkdown(lines []string, startIndex int, context
 
 	attrs["localId"] = generateLocalId()
 	contentLines := lines[startIndex : startIndex+consumed]
-	taskItems := tc.parseTaskItems(contentLines, attrs)
+	taskItems, err := tc.parseTaskItems(contentLines, attrs, context)
+	if err != nil {
+		return emptyNode, 0, err
+	}
 	return adf.Node{Type: "taskList", Content: taskItems, Attrs: attrs}, consumed, nil
 }
 
@@ -194,8 +184,10 @@ func (tc *taskListRenderer) extractFromXMLWrapper(lines []string) ([]string, map
 	return contentLines, attrs
 }
 
-// parseTaskItems parses markdown task list lines into ADF taskItem nodes
-func (tc *taskListRenderer) parseTaskItems(lines []string, taskListAttrs map[string]any) []adf.Node {
+// parseTaskItems parses markdown task list lines into ADF taskItem nodes.
+// The content after the checkbox is parsed as inline markdown so non-text
+// nodes such as inlineCard, mention or emoji survive the MD→ADF direction.
+func (tc *taskListRenderer) parseTaskItems(lines []string, taskListAttrs map[string]any, context adf.ConversionContext) ([]adf.Node, error) {
 	var taskItems []adf.Node
 
 	for _, line := range lines {
@@ -218,27 +210,27 @@ func (tc *taskListRenderer) parseTaskItems(lines []string, taskListAttrs map[str
 			continue // Skip non-task lines
 		}
 
-		// Create task item node
+		inlineContent, err := inline.ParseContentWithPlaceholders(content, context.PlaceholderManager)
+		if err != nil {
+			return nil, fmt.Errorf("parsing taskItem inline content: %w", err)
+		}
+
 		taskItem := adf.Node{
 			Type: "taskItem",
 			Attrs: map[string]any{
 				"state": state,
 			},
-			Content: []adf.Node{
-				{Type: "text", Text: content},
-			},
+			Content: inlineContent,
 		}
 
-		// Add localId if available in task list attributes
 		if localId, exists := taskListAttrs["localId"]; exists {
-			// Generate unique localId for each task item
 			taskItem.Attrs["localId"] = fmt.Sprintf("%s-item-%d", localId, len(taskItems))
 		}
 
 		taskItems = append(taskItems, taskItem)
 	}
 
-	return taskItems
+	return taskItems, nil
 }
 
 func (tc *taskListRenderer) CanParseLine(line string) bool {
