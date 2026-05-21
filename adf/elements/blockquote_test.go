@@ -726,5 +726,27 @@ func TestBlockquoteRenderer_ToMarkdown_DispatchesChildrenViaRegistry(t *testing.
 	}
 }
 
+func TestBlockquoteConverter_ToMarkdown_TrailingNewlineWithXMLWrapper(t *testing.T) {
+	bc := NewBlockquoteRenderer()
+	node := adf.Node{
+		Type:  "blockquote",
+		Attrs: map[string]any{"localId": "abc123"},
+		Content: []adf.Node{
+			{Type: "paragraph", Content: []adf.Node{
+				{Type: "text", Text: "Zitat"},
+			}},
+		},
+	}
+
+	result, err := bc.ToMarkdown(node, adf.ConversionContext{
+		Registry:      newTestRegistry(),
+		PreserveAttrs: true,
+	})
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(result.Content, "\n\n"),
+		"XML-wrapped blockquote must end with \\n\\n so next block starts on its own line; got: %q",
+		result.Content)
+}
+
 // Suppress unused import warning
 var _ = strings.Split

@@ -284,7 +284,7 @@ func (bc *blockquoteRenderer) wrapBlockquoteWithXML(markdownBlockquote string, a
 	if !strings.HasSuffix(markdownBlockquote, "\n") {
 		xmlBuilder.WriteString("\n")
 	}
-	xmlBuilder.WriteString("</blockquote>")
+	xmlBuilder.WriteString("</blockquote>\n\n")
 
 	return xmlBuilder.String()
 }
