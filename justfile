@@ -41,10 +41,8 @@ display PATH="adf/defaults/testdata/display-sample.json":
 display-md PATH="adf/defaults/testdata/display-sample.json":
     go -C display run ./_tools/adf-display --md ../{{PATH}}
 
-# Release tagging und GitHub Release erstellen
+# Release: pre-flight, smoke, CI-wait, tag, GitHub Release.
+# VERSION ist v-prefixed semver (z.B. v0.1.1).
+# Siehe scripts/release.sh fuer Details.
 release VERSION:
-    @git diff-index --quiet HEAD -- || { echo "working tree not clean"; exit 1; }
-    just check
-    git tag -a {{VERSION}} -m "Release {{VERSION}}"
-    git push origin {{VERSION}}
-    gh release create {{VERSION}} --generate-notes
+    scripts/release.sh {{VERSION}}
