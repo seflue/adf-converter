@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Release: pre-flight, smoke, wait for CI green, tag, GitHub release.
 # Tag-based versioning — no version file to bump.
+# Creates two tags per release: <version> (root module) and
+# display/<version> (display submodule, so go get
+# github.com/seflue/adf-converter/display@<version> resolves).
+# Only the root tag gets a GitHub Release with notes.
 # Requires: gh CLI logged in, just.
 # Usage: scripts/release.sh <version>   # v-prefixed semver, e.g. v0.1.1
 
@@ -44,6 +48,8 @@ parse_args() {
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
     || fail "version must be v-prefixed semver (e.g. v0.1.1)"
   readonly tag
+  display_tag="display/$tag"
+  readonly display_tag
 }
 
 check_tools() {
@@ -58,6 +64,7 @@ pre_flight() {
   git fetch origin
   [[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || fail "local main differs from origin/main"
   ! git rev-parse "$tag" >/dev/null 2>&1                          || fail "tag $tag already exists"
+  ! git rev-parse "$display_tag" >/dev/null 2>&1                  || fail "tag $display_tag already exists"
 }
 
 smoke() {
@@ -77,7 +84,9 @@ wait_for_ci() {
 create_tag() {
   info "tagging $tag"
   git tag -a "$tag" -m "Release $tag"
-  git push origin "$tag"
+  info "tagging $display_tag (display submodule)"
+  git tag -a "$display_tag" -m "Release $display_tag"
+  git push origin "$tag" "$display_tag"
 }
 
 publish_release() {
